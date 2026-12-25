@@ -8,7 +8,8 @@ from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from uptime_monitor import get_uptime_history, get_uptime_snapshot, start_monitor, stop_monitor
 from groq import AsyncGroq
 from pydantic import BaseModel, Field, field_validator
 
@@ -346,6 +347,31 @@ async def root():
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.on_event("startup")
+async def start_uptime_monitor():
+    start_monitor()
+
+
+@app.on_event("shutdown")
+async def stop_uptime_monitor():
+    await stop_monitor()
+
+
+@app.get("/uptime")
+async def uptime():
+    return get_uptime_snapshot()
+
+
+@app.get("/uptime/history")
+async def uptime_history(limit: int = 100):
+    return {"checks": get_uptime_history(limit)}
+
+
+@app.get("/uptime/dashboard", response_class=HTMLResponse)
+async def uptime_dashboard():
+    return "<!doctype html>\n<html lang=\"es\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>SMAI Uptime Monitor</title>\n<style>\n:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#0b1020;color:#e8eefc}\nbody{max-width:900px;margin:40px auto;padding:0 18px}\nh1{margin-bottom:6px}.muted{color:#9aa8c7}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:24px 0}\n.card{background:#151e34;border:1px solid #263451;border-radius:14px;padding:18px}\n.label{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#9aa8c7}\n.value{font-size:26px;font-weight:700;margin-top:8px}.ok{color:#69e0a5}.warn{color:#ffd479}\ntable{width:100%;border-collapse:collapse;margin-top:14px}td,th{text-align:left;padding:10px;border-bottom:1px solid #263451;font-size:14px}\nsmall{color:#9aa8c7}.notice{background:#241f16;border:1px solid #66502a;padding:12px;border-radius:10px;color:#f6d89a}\n</style>\n</head>\n<body>\n<h1>SMAI Uptime Monitor</h1>\n<div class=\"muted\">Monitor interno del backend · actualización automática cada 15 segundos</div>\n<div class=\"grid\">\n <div class=\"card\"><div class=\"label\">Estado</div><div class=\"value ok\" id=\"status\">Cargando…</div></div>\n <div class=\"card\"><div class=\"label\">Uptime del proceso</div><div class=\"value\" id=\"uptime\">—</div></div>\n <div class=\"card\"><div class=\"label\">Disponibilidad registrada</div><div class=\"value\" id=\"percent\">—</div></div>\n <div class=\"card\"><div class=\"label\">Retraso último heartbeat</div><div class=\"value\" id=\"lag\">—</div></div>\n</div>\n<div class=\"notice\">Este monitor vive dentro de SMAI. Si el backend completo se apaga, el dashboard también deja de responder; el historial en memoria se reinicia al reiniciar el proceso.</div>\n<h2>Comprobaciones recientes</h2>\n<table><thead><tr><th>Hora</th><th>Estado</th><th>Retraso del monitor</th></tr></thead><tbody id=\"history\"><tr><td colspan=\"3\">Cargando…</td></tr></tbody></table>\n<p><small>Los porcentajes se calculan desde el arranque de este proceso, no representan un SLA histórico.</small></p>\n<script>\nfunction duration(s){s=Math.max(0,Number(s)||0);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),sec=Math.floor(s%60);return (d?d+\"d \":\"\")+(h+\"h \"+m+\"m \"+sec+\"s\")}\nasync function refresh(){\n try{\n  const [summaryRes,historyRes]=await Promise.all([fetch(\"/uptime\"),fetch(\"/uptime/history?limit=30\")]);\n  if(!summaryRes.ok||!historyRes.ok)throw new Error(\"HTTP error\");\n  const summary=await summaryRes.json(),history=await historyRes.json();\n  document.getElementById(\"status\").textContent=summary.status.toUpperCase();\n  document.getElementById(\"uptime\").textContent=duration(summary.process_uptime_seconds);\n  document.getElementById(\"percent\").textContent=summary.uptime_percentage_since_monitor_start+\"%\";\n  const last=summary.last_check;\n  document.getElementById(\"lag\").textContent=last?last.scheduler_lag_ms+\" ms\":\"—\";\n  document.getElementById(\"history\").innerHTML=history.checks.slice().reverse().map(x=>\"<tr><td>\"+new Date(x.timestamp).toLocaleString()+\"</td><td class='\"+(x.status===\"ok\"?\"ok\":\"warn\")+\"'>\"+x.status.toUpperCase()+\"</td><td>\"+x.scheduler_lag_ms+\" ms</td></tr>\").join(\"\")||\"<tr><td colspan='3'>Aún no hay comprobaciones</td></tr>\";\n }catch(e){document.getElementById(\"status\").textContent=\"ERROR\";document.getElementById(\"status\").className=\"value warn\"}\n}\nrefresh();setInterval(refresh,15000);\n</script>\n</body></html>"
 
 
 def verify_admin_token(x_admin_token: str | None) -> None:
