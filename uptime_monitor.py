@@ -87,7 +87,7 @@ def get_uptime_snapshot() -> dict[str, Any]:
         "check_interval_seconds": INTERVAL_SECONDS,
         "checks_recorded": total,
         "checks_passed": passed,
-        "uptime_percentage_since_monitor_start": uptime_percentage,
+        "heartbeat_success_percentage": uptime_percentage,
         "last_check": last_check,
     }
 
